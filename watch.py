@@ -15,7 +15,7 @@ STATE_FILE = os.environ.get("STATE_FILE", "state.json")
 BASE = "https://www.willhaben.at"
 DEFAULT_URL = (
     BASE + "/iad/kaufen-und-verkaufen/marktplatz"
-    "?keyword=zu%20verschenken&sort=1&rows=30"
+    "?keyword=zu%20verschenken&sort=1&rows=50"
 )
 
 
