@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """willhaben-free-watcher: стежить за willhaben.at і шле в Telegram
-сповіщення про нові безкоштовні речі ("zu verschenken")."""
+сповіщення про нові безкоштовні речі ("zu verschenken") без ліміту кількості."""
 import html as htmllib
 import json
 import os
@@ -20,7 +20,7 @@ DEFAULT_URL = (
 
 
 def env(name, default):
-    """Порожнє значення = дефолт (як у pasport-queue-watcher)."""
+    """Порожнє значення = дефолт."""
     v = os.environ.get(name, "")
     return v.strip() if v.strip() else default
 
@@ -30,9 +30,9 @@ CHAT_ID = env("TELEGRAM_CHAT_ID", "")
 WATCH_URLS = [u.strip() for u in env("WATCH_URLS", DEFAULT_URL).split(",") if u.strip()]
 HEARTBEAT_HOURS = float(env("HEARTBEAT_HOURS", "24"))
 ERROR_ALERT_AFTER = int(env("ERROR_ALERT_AFTER", "3"))
-MAX_PER_RUN = int(env("MAX_PER_RUN", "10"))
 LOOP_SECONDS = int(env("LOOP_SECONDS", "0"))
-NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "0") == "1"
+NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "1") == "1"
+
 FREE_KEYWORDS = [k.lower() for k in env(
     "FREE_KEYWORDS", "verschenken|gratis|kostenlos|abzugeben|zum mitnehmen").split("|")]
 EXCLUDE_KEYWORDS = [k.lower() for k in env(
@@ -70,19 +70,35 @@ def tg(text):
     if not TOKEN or not CHAT_ID:
         log("[TG не налаштовано]", text.replace("\n", " | "))
         return False
-    try:
-        r = requests.post(
-            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-            data={"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML",
-                  "disable_web_page_preview": "false"},
-            timeout=20)
-        if r.status_code != 200:
+
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+    payload = {
+        "chat_id": CHAT_ID,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": "false",
+    }
+
+    for attempt in range(3):
+        try:
+            r = requests.post(url, data=payload, timeout=20)
+            if r.status_code == 200:
+                return True
+            if r.status_code == 429:
+                retry_after = 5
+                try:
+                    retry_after = r.json().get("parameters", {}).get("retry_after", 5)
+                except Exception:
+                    pass
+                log(f"Telegram ліміт частоти (429), чекаю {retry_after} с...")
+                time.sleep(retry_after + 1)
+                continue
             log("Telegram помилка:", r.status_code, r.text[:200])
             return False
-        return True
-    except Exception as e:
-        log("Telegram виняток:", e)
-        return False
+        except Exception as e:
+            log("Telegram виняток:", e)
+            time.sleep(2)
+    return False
 
 
 # ---------- парсинг ----------
@@ -238,10 +254,9 @@ def run_once():
         log(f"Перший запуск: {len(to_notify)} наявних оголошень записано без сповіщень")
         to_notify = []
 
-    for ad in to_notify[:MAX_PER_RUN]:
+    for ad in to_notify:
         tg(format_ad(ad))
-    if len(to_notify) > MAX_PER_RUN:
-        tg(f"…і ще {len(to_notify) - MAX_PER_RUN} нових безкоштовних оголошень.")
+        time.sleep(0.35)
 
     now = time.time()
     last_hb = st.get("last_heartbeat", 0)
