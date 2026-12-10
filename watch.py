@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import requests
 
-STATE_FILE = os.environ.get("STATE_FILE", "state.json")
+STATE_FILE = os.environ.get("STATE_FILE", "state_v2.json")
 BASE = "https://www.willhaben.at"
 DEFAULT_URL = (
     BASE + "/iad/kaufen-und-verkaufen/marktplatz"
