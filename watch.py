@@ -28,10 +28,9 @@ def env(name, default):
 TOKEN = env("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = env("TELEGRAM_CHAT_ID", "")
 WATCH_URLS = [u.strip() for u in env("WATCH_URLS", DEFAULT_URL).split(",") if u.strip()]
-HEARTBEAT_HOURS = float(env("HEARTBEAT_HOURS", "24"))
 ERROR_ALERT_AFTER = int(env("ERROR_ALERT_AFTER", "3"))
 LOOP_SECONDS = int(env("LOOP_SECONDS", "0"))
-NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "1") == "1"
+NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "0") == "1"
 
 FREE_KEYWORDS = [k.lower() for k in env(
     "FREE_KEYWORDS", "verschenken|gratis|kostenlos|abzugeben|zum mitnehmen").split("|")]
@@ -224,14 +223,12 @@ def run_once():
     seen = set(st.get("seen", []))
     fails = st.get("fails", {})
     broken = st.get("broken", {})
-    status = {}
     to_notify = []
 
     for url in WATCH_URLS:
         ads, err = fetch(url)
         if err:
             fails[url] = fails.get(url, 0) + 1
-            status[url] = f"⚠️ {err}"
             log("ПОМИЛКА", url, err, f"(поспіль: {fails[url]})")
             if fails[url] >= ERROR_ALERT_AFTER and not broken.get(url):
                 broken[url] = True
@@ -243,8 +240,7 @@ def run_once():
             tg(f"✅ <b>Автомат знову працює</b>\n{htmllib.escape(url)}")
         fails[url] = 0
         free = [a for a in ads if is_free(a)]
-        status[url] = f"🟢 оголошень: {len(ads)}, безкоштовних: {len(free)}"
-        log(url, status[url])
+        log(url, f"оголошень: {len(ads)}, безкоштовних: {len(free)}")
         for a in free:
             if a["id"] not in seen:
                 seen.add(a["id"])
@@ -258,15 +254,7 @@ def run_once():
         tg(format_ad(ad))
         time.sleep(0.35)
 
-    now = time.time()
-    last_hb = st.get("last_heartbeat", 0)
-    if HEARTBEAT_HOURS > 0 and (first_run or now - last_hb >= HEARTBEAT_HOURS * 3600):
-        body = "\n".join(f"{htmllib.escape(u)}\n{s}" for u, s in status.items())
-        tg(("🤖 <b>Автомат запущено</b>\n" if first_run else "🤖 <b>Автомат працює</b>\n") + body)
-        last_hb = now
-
     save_state({"seen": list(seen)[-3000:], "fails": fails, "broken": broken,
-                "last_heartbeat": last_hb,
                 "updated": datetime.now(timezone.utc).isoformat()})
 
 
