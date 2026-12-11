@@ -31,7 +31,7 @@ CHAT_ID = env("TELEGRAM_CHAT_ID", "")
 WATCH_URLS = [u.strip() for u in env("WATCH_URLS", DEFAULT_URL).split(",") if u.strip()]
 ERROR_ALERT_AFTER = int(env("ERROR_ALERT_AFTER", "3"))
 NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "1") == "1"
-MIN_DATE_STR = env("MIN_DATE", "01.12.2026")
+MIN_DATE_STR = env("MIN_DATE", "10.12.2026")
 MIN_DATE = datetime.strptime(MIN_DATE_STR, "%d.%m.%Y").date()
 
 FREE_KEYWORDS = [k.lower() for k in env(
