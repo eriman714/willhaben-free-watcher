@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """willhaben-free-watcher: перевіряє willhaben.at і надсилає в Telegram
-тільки нові безкоштовні оголошення з 11.12.2026 і пізніше."""
+тільки нові безкоштовні оголошення з 10.12.2026 і пізніше."""
 import html as htmllib
 import json
 import os
