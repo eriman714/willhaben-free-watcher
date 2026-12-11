@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""willhaben-free-watcher: стежить за willhaben.at і шле в Telegram
-сповіщення про нові безкоштовні речі ("zu verschenken") без ліміту кількості."""
+"""willhaben-free-watcher: моніторинг безкоштовних оголошень ("zu verschenken") на willhaben.at."""
 import html as htmllib
 import json
 import os
@@ -78,7 +77,7 @@ def tg(text):
         "disable_web_page_preview": "false",
     }
 
-    for attempt in range(3):
+    for _ in range(3):
         try:
             r = requests.post(url, data=payload, timeout=20)
             if r.status_code == 200:
