@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """willhaben-free-watcher: стежить за willhaben.at і шле в Telegram
-сповіщення про нові безкоштовні речі ("zu verschenken") без ліміту кількості."""
+тільки нові безкоштовні речі ("zu verschenken") з 11.12.2026 і пізніше."""
 import html as htmllib
 import json
 import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import requests
 
@@ -31,6 +31,8 @@ WATCH_URLS = [u.strip() for u in env("WATCH_URLS", DEFAULT_URL).split(",") if u.
 ERROR_ALERT_AFTER = int(env("ERROR_ALERT_AFTER", "3"))
 LOOP_SECONDS = int(env("LOOP_SECONDS", "0"))
 NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "0") == "1"
+MIN_DATE_STR = env("MIN_DATE", "11.12.2026")
+MIN_DATE = datetime.strptime(MIN_DATE_STR, "%d.%m.%Y").date()
 
 FREE_KEYWORDS = [k.lower() for k in env(
     "FREE_KEYWORDS", "verschenken|gratis|kostenlos|abzugeben|zum mitnehmen").split("|")]
@@ -179,6 +181,23 @@ def is_free(ad):
     return ad["price"].strip() in ("0", "0.0", "0,00")
 
 
+def is_on_or_after_min_date(ad):
+    raw = (ad.get("published") or "").strip()
+    if not raw:
+        return True
+    m = re.search(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", raw)
+    if m:
+        day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return date(year, month, day) >= MIN_DATE
+        except ValueError:
+            return False
+    low = raw.lower()
+    if "heute" in low or (":" in raw and "." not in raw):
+        return datetime.now(timezone.utc).date() >= MIN_DATE
+    return True
+
+
 def fetch(url):
     """Повертає (список оголошень, None) або (None, причина помилки)."""
     try:
@@ -239,8 +258,8 @@ def run_once():
             broken[url] = False
             tg(f"✅ <b>Автомат знову працює</b>\n{htmllib.escape(url)}")
         fails[url] = 0
-        free = [a for a in ads if is_free(a)]
-        log(url, f"оголошень: {len(ads)}, безкоштовних: {len(free)}")
+        free = [a for a in ads if is_free(a) and is_on_or_after_min_date(a)]
+        log(url, f"оголошень: {len(ads)}, безкоштовних від {MIN_DATE_STR}: {len(free)}")
         for a in free:
             if a["id"] not in seen:
                 seen.add(a["id"])
