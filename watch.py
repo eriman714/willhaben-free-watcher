@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""willhaben-free-watcher: моніторинг безкоштовних оголошень ("zu verschenken") на willhaben.at."""
+"""willhaben-free-watcher: надсилає в Telegram усі знайдені безкоштовні
+оголошення ("zu verschenken"), включно з наявними при першому запуску."""
 import html as htmllib
 import json
 import os
@@ -29,18 +30,24 @@ CHAT_ID = env("TELEGRAM_CHAT_ID", "")
 WATCH_URLS = [u.strip() for u in env("WATCH_URLS", DEFAULT_URL).split(",") if u.strip()]
 ERROR_ALERT_AFTER = int(env("ERROR_ALERT_AFTER", "3"))
 LOOP_SECONDS = int(env("LOOP_SECONDS", "0"))
-NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "0") == "1"
+# "1" — слати одразу всі знайдені оголошення (навіть ті, що вже були на сайті)
+NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "1") == "1"
 
 FREE_KEYWORDS = [k.lower() for k in env(
-    "FREE_KEYWORDS", "verschenken|gratis|kostenlos|abzugeben|zum mitnehmen").split("|")]
+    "FREE_KEYWORDS", "verschenken|gratis|kostenlos|abzugeben|zum mitnehmen"
+).split("|")]
 EXCLUDE_KEYWORDS = [k.lower() for k in env(
-    "EXCLUDE_KEYWORDS", "suche|gesucht|tausch").split("|")]
+    "EXCLUDE_KEYWORDS", "suche|gesucht|tausch"
+).split("|")]
 PAGE_MARKERS = [m.lower() for m in env(
-    "PAGE_MARKERS", "willhaben|__next_data__").split("|")]
+    "PAGE_MARKERS", "willhaben|__next_data__"
+).split("|")]
 
 HEADERS = {
-    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                   "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
     "Accept-Language": "de-AT,de;q=0.9,en;q=0.8",
 }
 
@@ -164,7 +171,10 @@ def parse_links(page):
             "id": ad_id,
             "title": slug.replace("-", " "),
             "url": f"{BASE}/iad/kaufen-und-verkaufen/d/{slug}-{ad_id}",
-            "price": "", "price_text": "", "location": "", "published": "",
+            "price": "",
+            "price_text": "",
+            "location": "",
+            "published": "",
         })
     return out
 
@@ -231,13 +241,17 @@ def run_once():
             log("ПОМИЛКА", url, err, f"(поспіль: {fails[url]})")
             if fails[url] >= ERROR_ALERT_AFTER and not broken.get(url):
                 broken[url] = True
-                tg(f"⚠️ <b>Не можу перевірити сторінку</b>\n{htmllib.escape(url)}\n"
-                   f"Причина: {htmllib.escape(err)}")
+                tg(
+                    f"⚠️ <b>Не можу перевірити сторінку</b>\n{htmllib.escape(url)}\n"
+                    f"Причина: {htmllib.escape(err)}"
+                )
             continue
+
         if broken.get(url):
             broken[url] = False
             tg(f"✅ <b>Автомат знову працює</b>\n{htmllib.escape(url)}")
         fails[url] = 0
+
         free = [a for a in ads if is_free(a)]
         log(url, f"оголошень: {len(ads)}, безкоштовних: {len(free)}")
         for a in free:
@@ -248,13 +262,19 @@ def run_once():
     if first_run and not NOTIFY_EXISTING:
         log(f"Перший запуск: {len(to_notify)} наявних оголошень записано без сповіщень")
         to_notify = []
+    else:
+        log(f"До відправки в Telegram: {len(to_notify)}")
 
     for ad in to_notify:
         tg(format_ad(ad))
-        time.sleep(0.35)
+        time.sleep(0.5)
 
-    save_state({"seen": list(seen)[-3000:], "fails": fails, "broken": broken,
-                "updated": datetime.now(timezone.utc).isoformat()})
+    save_state({
+        "seen": list(seen)[-3000:],
+        "fails": fails,
+        "broken": broken,
+        "updated": datetime.now(timezone.utc).isoformat(),
+    })
 
 
 def main():
