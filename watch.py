@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""willhaben-free-watcher: надсилає в Telegram усі знайдені безкоштовні
-оголошення ("zu verschenken"), включно з наявними при першому запуску."""
+"""willhaben-free-watcher: перевіряє willhaben.at і надсилає в Telegram
+безкоштовні оголошення з 01.12.2026 і пізніше без службових звітів."""
 import html as htmllib
 import json
 import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -15,12 +16,12 @@ STATE_FILE = os.environ.get("STATE_FILE", "state_v2.json")
 BASE = "https://www.willhaben.at"
 DEFAULT_URL = (
     BASE + "/iad/kaufen-und-verkaufen/marktplatz"
-    "?keyword=zu%20verschenken&sort=1&rows=500"
+    "?keyword=zu%20verschenken&sort=1&rows=200"
 )
+VIENNA_TZ = ZoneInfo("Europe/Vienna")
 
 
 def env(name, default):
-    """Порожнє значення = дефолт."""
     v = os.environ.get(name, "")
     return v.strip() if v.strip() else default
 
@@ -29,9 +30,9 @@ TOKEN = env("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = env("TELEGRAM_CHAT_ID", "")
 WATCH_URLS = [u.strip() for u in env("WATCH_URLS", DEFAULT_URL).split(",") if u.strip()]
 ERROR_ALERT_AFTER = int(env("ERROR_ALERT_AFTER", "3"))
-LOOP_SECONDS = int(env("LOOP_SECONDS", "0"))
-# "1" — слати одразу всі знайдені оголошення (навіть ті, що вже були на сайті)
 NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "1") == "1"
+MIN_DATE_STR = env("MIN_DATE", "01.12.2026")
+MIN_DATE = datetime.strptime(MIN_DATE_STR, "%d.%m.%Y").date()
 
 FREE_KEYWORDS = [k.lower() for k in env(
     "FREE_KEYWORDS", "verschenken|gratis|kostenlos|abzugeben|zum mitnehmen"
@@ -53,10 +54,9 @@ HEADERS = {
 
 
 def log(*a):
-    print(datetime.now().strftime("%H:%M:%S"), *a, flush=True)
+    print(datetime.now(VIENNA_TZ).strftime("%H:%M:%S"), *a, flush=True)
 
 
-# ---------- стан ----------
 def load_state():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
@@ -70,7 +70,6 @@ def save_state(s):
         json.dump(s, f, ensure_ascii=False)
 
 
-# ---------- Telegram ----------
 def tg(text):
     if not TOKEN or not CHAT_ID:
         log("[TG не налаштовано]", text.replace("\n", " | "))
@@ -106,7 +105,6 @@ def tg(text):
     return False
 
 
-# ---------- парсинг ----------
 def _find_key(obj, key):
     if isinstance(obj, dict):
         if key in obj and isinstance(obj[key], list):
@@ -146,21 +144,20 @@ def parse_next_data(page):
         if not ad_id:
             continue
         url = f"{BASE}/iad/{seo}" if seo else f"{BASE}/iad/object?adId={ad_id}"
-        price = _attr(ad, "PRICE")
         out.append({
             "id": ad_id,
             "title": (ad.get("description") or "").strip(),
             "url": url,
-            "price": price,
+            "price": _attr(ad, "PRICE"),
             "price_text": _attr(ad, "PRICE_FOR_DISPLAY"),
             "location": _attr(ad, "LOCATION"),
             "published": _attr(ad, "PUBLISHED_String"),
+            "published_ts": _attr(ad, "PUBLISHED"),
         })
     return out
 
 
 def parse_links(page):
-    """Запасний варіант: витягуємо оголошення з посилань у HTML."""
     out, seen = [], set()
     for m in re.finditer(r'/iad/kaufen-und-verkaufen/d/([a-z0-9\-äöüß]+?)-(\d{6,})', page):
         slug, ad_id = m.group(1), m.group(2)
@@ -175,6 +172,7 @@ def parse_links(page):
             "price_text": "",
             "location": "",
             "published": "",
+            "published_ts": "",
         })
     return out
 
@@ -188,8 +186,45 @@ def is_free(ad):
     return ad["price"].strip() in ("0", "0.0", "0,00")
 
 
+def is_on_or_after_min_date(ad):
+    today_vienna = datetime.now(VIENNA_TZ).date()
+
+    ts_raw = (ad.get("published_ts") or "").strip()
+    if ts_raw.isdigit():
+        ts_val = int(ts_raw)
+        if ts_val > 10_000_000_000:
+            ts_val //= 1000
+        try:
+            ad_dt = datetime.fromtimestamp(ts_val, tz=VIENNA_TZ).date()
+            return ad_dt >= MIN_DATE
+        except Exception:
+            pass
+
+    raw = (ad.get("published") or "").strip()
+    if not raw:
+        return True
+
+    low = raw.lower()
+    if "heute" in low:
+        return today_vienna >= MIN_DATE
+    if "gestern" in low:
+        return (today_vienna - timedelta(days=1)) >= MIN_DATE
+
+    m = re.search(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", raw)
+    if m:
+        day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return date(year, month, day) >= MIN_DATE
+        except ValueError:
+            return False
+
+    if re.fullmatch(r"\d{1,2}:\d{2}", raw):
+        return today_vienna >= MIN_DATE
+
+    return True
+
+
 def fetch(url):
-    """Повертає (список оголошень, None) або (None, причина помилки)."""
     try:
         r = requests.get(url, headers=HEADERS, timeout=30)
     except Exception as e:
@@ -225,7 +260,6 @@ def format_ad(ad):
     return "\n".join(lines)
 
 
-# ---------- один прогін ----------
 def run_once():
     st = load_state()
     first_run = not st
@@ -252,22 +286,23 @@ def run_once():
             tg(f"✅ <b>Автомат знову працює</b>\n{htmllib.escape(url)}")
         fails[url] = 0
 
-        free = [a for a in ads if is_free(a)]
-        log(url, f"оголошень: {len(ads)}, безкоштовних: {len(free)}")
+        free = [a for a in ads if is_free(a) and is_on_or_after_min_date(a)]
+        log(f"Всього: {len(ads)} | Підходять від {MIN_DATE_STR}: {len(free)}")
+
         for a in free:
             if a["id"] not in seen:
                 seen.add(a["id"])
                 to_notify.append(a)
 
     if first_run and not NOTIFY_EXISTING:
-        log(f"Перший запуск: {len(to_notify)} наявних оголошень записано без сповіщень")
+        log(f"Перший запуск: {len(to_notify)} наявних оголошень записано в кеш без спаму")
         to_notify = []
     else:
         log(f"До відправки в Telegram: {len(to_notify)}")
 
     for ad in to_notify:
         tg(format_ad(ad))
-        time.sleep(0.5)
+        time.sleep(0.45)
 
     save_state({
         "seen": list(seen)[-3000:],
@@ -277,17 +312,9 @@ def run_once():
     })
 
 
-def main():
-    if LOOP_SECONDS > 0:
-        while True:
-            try:
-                run_once()
-            except Exception as e:
-                log("Збій прогону:", e)
-            time.sleep(LOOP_SECONDS)
-    else:
-        run_once()
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        run_once()
+    except Exception as e:
+        log("Збій прогону:", e)
+        sys.exit(1)
