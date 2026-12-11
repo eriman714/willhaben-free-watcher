@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""willhaben-free-watcher: перевіряє willhaben.at і надсилає в Telegram
-безкоштовні оголошення з 01.12.2026 і пізніше без службових звітів."""
+"""willhaben-free-watcher: один запуск -> безперервна перевірка кожні 5 хв
+та відправка нових безкоштовних оголошень з 01.12.2026 у Telegram."""
 import html as htmllib
 import json
 import os
@@ -30,8 +30,9 @@ TOKEN = env("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = env("TELEGRAM_CHAT_ID", "")
 WATCH_URLS = [u.strip() for u in env("WATCH_URLS", DEFAULT_URL).split(",") if u.strip()]
 ERROR_ALERT_AFTER = int(env("ERROR_ALERT_AFTER", "3"))
-NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "1") == "1"
-MIN_DATE_STR = env("MIN_DATE", "10.12.2026")
+LOOP_SECONDS = int(env("LOOP_SECONDS", "300"))
+NOTIFY_EXISTING = env("NOTIFY_EXISTING_ON_FIRST_RUN", "0") == "1"
+MIN_DATE_STR = env("MIN_DATE", "01.12.2026")
 MIN_DATE = datetime.strptime(MIN_DATE_STR, "%d.%m.%Y").date()
 
 FREE_KEYWORDS = [k.lower() for k in env(
@@ -260,9 +261,9 @@ def format_ad(ad):
     return "\n".join(lines)
 
 
-def run_once():
+def run_once(is_initial_cycle=False):
     st = load_state()
-    first_run = not st
+    first_run = not st or is_initial_cycle
     seen = set(st.get("seen", []))
     fails = st.get("fails", {})
     broken = st.get("broken", {})
@@ -287,7 +288,7 @@ def run_once():
         fails[url] = 0
 
         free = [a for a in ads if is_free(a) and is_on_or_after_min_date(a)]
-        log(f"Всього: {len(ads)} | Підходять від {MIN_DATE_STR}: {len(free)}")
+        log(f"Всього: {len(ads)} | Від {MIN_DATE_STR}: {len(free)}")
 
         for a in free:
             if a["id"] not in seen:
@@ -295,10 +296,10 @@ def run_once():
                 to_notify.append(a)
 
     if first_run and not NOTIFY_EXISTING:
-        log(f"Перший запуск: {len(to_notify)} наявних оголошень записано в кеш без спаму")
+        log(f"Старт: {len(to_notify)} поточних оголошень зафіксовано, чекаю нові...")
         to_notify = []
     else:
-        log(f"До відправки в Telegram: {len(to_notify)}")
+        log(f"Нових до відправки в Telegram: {len(to_notify)}")
 
     for ad in to_notify:
         tg(format_ad(ad))
@@ -312,9 +313,24 @@ def run_once():
     })
 
 
+def main():
+    if LOOP_SECONDS > 0:
+        first_cycle = True
+        while True:
+            try:
+                run_once(is_initial_cycle=first_cycle)
+            except Exception as e:
+                log("Збій прогону:", e)
+            first_cycle = False
+            log(f"Наступна перевірка через {LOOP_SECONDS} с...")
+            time.sleep(LOOP_SECONDS)
+    else:
+        run_once(is_initial_cycle=True)
+
+
 if __name__ == "__main__":
     try:
-        run_once()
+        main()
     except Exception as e:
         log("Збій прогону:", e)
         sys.exit(1)
