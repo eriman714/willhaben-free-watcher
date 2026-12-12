@@ -8,7 +8,7 @@ on:
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 1000
+    timeout-minutes: 1000000
     steps:
       - uses: actions/checkout@v5
 
