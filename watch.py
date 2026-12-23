@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 """willhaben-free-watcher: один запуск -> безперервна перевірка кожні 5 хв
 та відправка нових безкоштовних оголошень з 01.12.2026 у Telegram."""
@@ -16,7 +17,7 @@ STATE_FILE = os.environ.get("STATE_FILE", "state_v2.json")
 BASE = "https://www.willhaben.at"
 DEFAULT_URL = (
     BASE + "/iad/kaufen-und-verkaufen/marktplatz"
-    "?keyword=zu%20verschenken&sort=1&rows=200"
+    "?keyword=zu%20verschenken&areaId=900&sort=1&rows=200"
 )
 VIENNA_TZ = ZoneInfo("Europe/Vienna")
 
